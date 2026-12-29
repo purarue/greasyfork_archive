@@ -12,7 +12,9 @@ out_file = os.path.join(this_dir, "out.json")
 
 
 @patch("time.sleep", return_value=None)
-@vcr.use_cassette("tests/vcr_cassettes/response.yaml")
+@vcr.use_cassette(
+    "tests/vcr_cassettes/response.yaml", decode_compressed_response=True, record_mode="none"
+)
 def test_response(patched_sleep):
     main_wrapper(96096, out_file)
     with open(out_file) as json_dump:
@@ -23,6 +25,8 @@ def test_response(patched_sleep):
     first_entry = scripts[0]
     assert first_entry["script_id"] ==  26678
     assert first_entry["script_name"] == "MyAnimeList Remove Unnecessary Spacing"
+    assert first_entry["script_authors"] == {"96096": "purplepinapples"}
+    assert first_entry["description"] == "Removes unnecessary padding on MyAnimeList profiles."
     assert first_entry["daily_installs"] == 0
     assert first_entry["total_installs"] == 167
     assert first_entry["rating_score"] == 5.0

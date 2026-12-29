@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 
 import click
 import requests
-import bs4  # type: ignore[import]
+import bs4
 import backoff  # type: ignore[import]
 
 USER_AGENT = (
@@ -24,7 +24,7 @@ def prepend_greasyfork_base(url: str) -> str:
     return url
 
 
-def backoff_hdlr(details: dict[str, Any]) -> None:
+def backoff_hdlr(details: Mapping[str, Any]) -> None:
     click.echo(
         "Backing off {wait:0.1f} seconds afters {tries} tries "
         "calling function {target} with args {args} and kwargs "
@@ -46,6 +46,13 @@ def request_url(url: str) -> requests.Response:
     resp: requests.Response = requests.get(url, headers={"User-Agent": USER_AGENT})
     resp.raise_for_status()
     return resp
+
+
+def _attribute(tag: bs4.Tag, name: str) -> str:
+    value = tag[name]
+    if not isinstance(value, str):
+        raise TypeError(f"Expected a single string for {name}")
+    return value
 
 
 class UserScript:
@@ -73,33 +80,39 @@ class UserScript:
         "code",
     ]
 
-    def __init__(self, userscript_list_element: bs4.element.PageElement):
+    def __init__(self, userscript_list_element: bs4.Tag):
         self.el = userscript_list_element
 
-        links = self.el.find_all("a", href=True)
-        assert len(links) >= 1
-        self.url = prepend_greasyfork_base(links[0]["href"])
-        description = self.el.find_all("span", {"class": "description"})
+        link = self.el.select_one("a[href]")
+        assert link is not None
+        self.url = prepend_greasyfork_base(_attribute(link, "href"))
+        description = self.el.select("span.description")
         assert len(description) == 1
         self.description = description[0].text.strip()
 
         try:
-            self.script_id: int = int(self.el["data-script-id"])
-            self.script_name: str = self.el["data-script-name"]
+            self.script_id: int = int(_attribute(self.el, "data-script-id"))
+            self.script_name: str = _attribute(self.el, "data-script-name")
             self.script_authors: Mapping[int, str] = json.loads(
-                self.el["data-script-authors"]
+                _attribute(self.el, "data-script-authors")
             )
-            self.daily_installs: int = int(self.el["data-script-daily-installs"])
-            self.total_installs: int = int(self.el["data-script-total-installs"])
-            self.rating_score: float = float(self.el["data-script-rating-score"])
-            self.created_date: str = self.el["data-script-created-date"]
-            self.updated_date: str = self.el["data-script-updated-date"]
-            self.script_type: str = self.el["data-script-type"]
-            self.script_version: str = self.el["data-script-version"]
-            self.sensitive: bool = self.el["data-sensitive"] == "true"
-            self.language: str = self.el["data-script-language"]
+            self.daily_installs: int = int(
+                _attribute(self.el, "data-script-daily-installs")
+            )
+            self.total_installs: int = int(
+                _attribute(self.el, "data-script-total-installs")
+            )
+            self.rating_score: float = float(
+                _attribute(self.el, "data-script-rating-score")
+            )
+            self.created_date: str = _attribute(self.el, "data-script-created-date")
+            self.updated_date: str = _attribute(self.el, "data-script-updated-date")
+            self.script_type: str = _attribute(self.el, "data-script-type")
+            self.script_version: str = _attribute(self.el, "data-script-version")
+            self.sensitive: bool = _attribute(self.el, "data-sensitive") == "true"
+            self.language: str = _attribute(self.el, "data-script-language")
             self.css_available_as_js: bool = (
-                self.el["data-css-available-as-js"] == "true"
+                _attribute(self.el, "data-css-available-as-js") == "true"
             )
         except KeyError as k:
             click.echo(
@@ -138,29 +151,21 @@ class UserScript:
     def get_raw_script_code_link(self) -> str | None:
         resp: requests.Response = request_url(self.code_url)
         code_soup = bs4.BeautifulSoup(resp.text, "html.parser")
-        install_links: list[bs4.element.PageElement] = code_soup.find_all(
-            "a", attrs={"class": "install-link"}, href=True
-        )
-        if len(install_links) == 0:
+        install_link = code_soup.select_one("a.install-link[href]")
+        if install_link is None:
             return None
-        else:
-            return prepend_greasyfork_base(install_links[0]["href"])
+        return prepend_greasyfork_base(_attribute(install_link, "href"))
 
 
-def get_user_scripts(user_url: str) -> list[bs4.element.PageElement]:
+def get_user_scripts(user_url: str) -> list[bs4.Tag]:
     """Request and select the li items representing each script"""
     user_page: requests.Response = request_url(user_url)
     user_soup: bs4.BeautifulSoup = bs4.BeautifulSoup(user_page.text, "html.parser")
-    script_items: list[bs4.element.PageElement] = user_soup.select(
-        "ol#user-script-list > li"
-    )
-    return script_items
+    return user_soup.select("ol#user-script-list > li")
 
 
 def main_wrapper(greasyfork_user_id: int, output_file: str) -> int:
-    script_html_elements: list[bs4.element.PageElement] = get_user_scripts(
-        get_user_url(greasyfork_user_id)
-    )
+    script_html_elements = get_user_scripts(get_user_url(greasyfork_user_id))
     script_items: list[UserScript] = list(
         map(lambda el: UserScript(el), script_html_elements)
     )
